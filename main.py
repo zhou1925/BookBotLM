@@ -1,6 +1,6 @@
 import os
-from fastapi import FastAPI, Request
 import requests
+from fastapi import FastAPI, Request
 import google.generativeai as genai
 from qdrant_client import QdrantClient
 
