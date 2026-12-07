@@ -1,124 +1,123 @@
-# 📘 Personal MiniNoteBookLM
+# BookBotLM — AI Agent Harness Edition
 
-**Personal MiniNoteBookLM** is a personal **Retrieval-Augmented Generation (RAG)** system inspired by **NotebookLM**, built around a **Telegram bot** that allows users to query private books or documents using natural language.
+**BookBotLM** (*Personal MiniNoteBookLM*) is a personal **AI Agent Harness + RAG** system inspired by NotebookLM, built with **FastAPI**, **Gemini (`google-genai`)**, **Qdrant**, and **Telegram**.
 
-The project is composed of two clearly separated execution flows: an **offline embedding pipeline** and a **real-time inference service**.
-
----
-
-## 🚀 Features
-
-* Offline document ingestion and embedding
-* Semantic search using a vector database
-* Context-aware Q&A via Telegram
-* FastAPI backend for real-time inference
-* Clean, minimal project setup
+Instead of a fragile one-shot RAG script, the system wraps the LLM in a bounded **AI Agent Harness**:
+- **Agent Execution Loop** (*Reason → Act → Observe*) with iteration, tool-call, and timeout budgets
+- **Explicit Retrieval Tools** (`search_documents`, `get_page_context`, `list_sources`) for iterative search and page-level exploration
+- **Session Memory & Compaction** stored in SQLite per `session_id` / Telegram `chat_id`
+- **Guardrails & Grounding** (input sanitization, prompt-injection delimiters, sliding-window rate limits, score thresholds, and mandatory citations)
+- **Observability & Offline Evals** via structured JSON execution traces and an evaluation script
 
 ---
 
-## 🧠 Architecture
+## Architecture
 
-### 🔹 Embedding Pipeline (`embedding_pipeline.py`)
-
-This script is responsible for **document ingestion**:
-
-* Extracts text from documents (e.g. PDFs)
-* Splits text into chunks
-* Generates embeddings using **Gemini**
-* Stores vectors and metadata in **Qdrant**
-
-This step is executed **only when new documents are added**.
+```text
+User (HTTP / Telegram)
+        │
+        ▼
+┌───────────────────────────────────────────┐
+│ FastAPI + Telegram Adapter (main.py)      │
+│ - Secret header verification              │
+│ - Update deduplication & BackgroundTasks  │
+│ - 4096-char Telegram message chunking     │
+└───────────────────┬───────────────────────┘
+                    ▼
+┌───────────────────────────────────────────┐
+│ AI Agent Harness (app/harness.py)         │
+│ - Input guardrails & rate limiting        │
+│ - SQLite memory + rolling compaction      │
+│ - Bounded Reason -> Act -> Observe loop   │
+│ - Grounding check + citations             │
+│ - Structured JSON trace logging           │
+└───────┬───────────────────────┬───────────┘
+        ▼                       ▼
+┌───────────────────┐   ┌───────────────────┐
+│ Gemini Provider   │   │ KnowledgeBase     │
+│ (google-genai)    │   │ (Qdrant)          │
+└───────────────────┘   └───────────────────┘
+```
 
 ---
 
-### 🔹 Runtime API & Telegram Bot (`main.py`)
+## Repository Structure
 
-This service handles **real-time user interaction**:
-
-* Receives queries via Telegram or HTTP
-* Embeds user queries
-* Retrieves relevant context from Qdrant
-* Builds grounded prompts
-* Generates responses using **Gemini**
-* Sends answers back to Telegram users
-
----
-
-## 🗂️ Repository Structure
-
-```bash
+```text
 .
+├── app/
+│   ├── config.py           # Environment config & validation
+│   ├── clients.py          # google-genai & Qdrant client wrappers
+│   ├── knowledge.py        # Collection setup, semantic search, page context, sources
+│   ├── memory.py           # SQLite session memory + compaction + update dedup
+│   ├── tools.py            # Harness tools exposed to the model
+│   ├── guardrails.py       # Input checks, rate limiter, grounding & citations
+│   ├── observability.py    # Structured JSON trace logger
+│   ├── harness.py          # Core Agent Harness orchestrator
+│   └── telegram.py         # Telegram webhook handler & commands
+├── evals/
+│   └── eval_harness.py     # Offline harness & grounding evaluation runner
+├── tests/
+│   ├── test_harness.py     # Unit & API integration tests
+│   └── test_pipeline.py    # Ingestion & chunking tests
+├── embedding_pipeline.py   # Offline PDF ingestion CLI (overlap + dedup + batches)
+├── main.py                 # FastAPI entrypoint
 ├── Dockerfile
-├── embedding_pipeline.py   # Offline ingestion & embeddings
-├── main.py                 # FastAPI + Telegram bot
-├── README.md
-└── requirements.txt
+├── requirements.txt
+├── requirements-dev.txt
+└── .env.example
 ```
 
 ---
 
-## 🛠️ Tech Stack
+## Environment Variables
 
-* **Backend:** Python, FastAPI
-* **Vector Database:** Qdrant
-* **LLM & Embeddings:** Gemini
-* **Messaging Platform:** Telegram Bot API
-
----
-
-## ⚙️ Environment Variables
-
-Create a `.env` file based on the example below:
-
-```env
-GEMINI_API_KEY=your_api_key_here
-QDRANT_DB_URL=https://your-qdrant-url
-QDRANT_API_KEY=your_qdrant_api_key
-TELEGRAM_TOKEN=your_telegram_bot_token
-```
-
----
-
-## ▶️ How to Run
-
-### 1️⃣ Ingest Documents
-
-Run the embedding pipeline to index your documents:
+Copy `.env.example` to `.env` and fill in your credentials:
 
 ```bash
-python embedding_pipeline.py
+cp .env.example .env
 ```
 
-### 2️⃣ Start the API & Telegram Bot
+---
 
-Run the FastAPI server:
+## How to Run
+
+### 1. Install dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Ingest PDF documents
+
+Index a single PDF or an entire folder of PDFs (collection creation, page metadata, word overlap, and SHA-256 deduplication are automatic):
+
+```bash
+python embedding_pipeline.py --pdf path/to/book.pdf --source "Mi Libro"
+# or ingest a directory:
+python embedding_pipeline.py --dir ./books
+```
+
+### 3. Start the API & Telegram Bot
 
 ```bash
 uvicorn main:app --reload
 ```
 
----
-
-## 🎯 Purpose
-
-This project demonstrates:
-
-* Practical implementation of RAG systems
-* Vector search with Qdrant
-* LLM integration using Gemini
-* Real-world chatbot deployment via Telegram
+Endpoints:
+- `GET /health` — Health check
+- `GET /chat?query=...&session_id=api-default` — Query the Agent Harness
+- `POST /chat` — JSON body `{"query": "...", "session_id": "..."}`
+- `GET /sources` — List indexed books/documents
+- `DELETE /history/{session_id}` — Clear conversation memory for a session
+- `POST /telegram` — Telegram webhook (`/start`, `/help`, `/sources`, `/reset`)
 
 ---
 
-## 🔮 Future Improvements
+## Testing & Evals
 
-* Multi-document and multi-source support
-* Better chunking strategies
-* Streaming responses
-* Dockerized production deployment
-* Improved prompt grounding
-
----
-
-💡 **Note:**
-Document ingestion and embedding are intentionally handled as a separate offline step, reflecting how production RAG systems are typically designed.
+```bash
+pip install -r requirements-dev.txt
+pytest
+python evals/eval_harness.py
+```
